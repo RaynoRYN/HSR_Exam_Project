@@ -142,10 +142,16 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
     private Material enemyCavalryMaterial;
     private Material activeMarkerMaterial;
     private Material selectedMarkerMaterial;
+    private Material gridLineMaterial;
 
     private UnitRuntimeState activeUnit;
     private UnitRuntimeState selectedUnit;
     private bool inputLocked;
+    private bool isPreviewingMove;
+    private bool hasConfirmedMove;
+    private int previewMoveCost;
+    private Vector2Int turnStartCoord;
+    private Vector2Int previewOriginCoord;
     private int resolutionIndex;
     private readonly List<Vector2Int> supportedResolutions = new List<Vector2Int>
     {
@@ -161,6 +167,7 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
         UnityEngine.Random.InitState(20260430);
         uiFont = CreateUiFont();
         EnsureCamera();
+        EnsureLighting();
         EnsureEventSystem();
         BuildMaterials();
         BuildUi();
@@ -206,6 +213,19 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
         }
     }
 
+    private void LateUpdate()
+    {
+        if (inputLocked || phase != GamePhase.Battle || activeUnit == null || activeUnit.Team != UnitTeam.Player)
+        {
+            return;
+        }
+
+        if (isPreviewingMove && WasSecondaryPressed() && !IsPointerOverUi())
+        {
+            CancelPreviewMove();
+        }
+    }
+
     private void EnsureCamera()
     {
         mainCamera = Camera.main;
@@ -222,6 +242,27 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
         mainCamera.transform.position = new Vector3(0f, 28f, -22f);
         mainCamera.transform.LookAt(new Vector3(0f, 0f, 0f));
         mainCamera.clearFlags = CameraClearFlags.Skybox;
+    }
+
+    private void EnsureLighting()
+    {
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+        RenderSettings.ambientSkyColor = new Color(0.52f, 0.56f, 0.60f);
+        RenderSettings.ambientEquatorColor = new Color(0.34f, 0.36f, 0.38f);
+        RenderSettings.ambientGroundColor = new Color(0.20f, 0.20f, 0.20f);
+        RenderSettings.ambientIntensity = 1.0f;
+
+        Light sun = FindFirstObjectByType<Light>();
+        if (sun == null)
+        {
+            GameObject lightObject = new GameObject("Runtime Directional Light");
+            sun = lightObject.AddComponent<Light>();
+        }
+
+        sun.type = LightType.Directional;
+        sun.intensity = 1.35f;
+        sun.color = new Color(1.0f, 0.94f, 0.84f);
+        sun.transform.rotation = Quaternion.Euler(48f, -35f, 18f);
     }
 
     private void EnsureEventSystem()
@@ -272,35 +313,96 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
 
     private void BuildMaterials()
     {
-        tileDefaultMaterial = MakeMaterial("Tile Default", new Color(0.38f, 0.44f, 0.40f));
-        tileDeployMaterial = MakeMaterial("Deploy Tile", new Color(0.18f, 0.55f, 0.42f));
-        tileMoveMaterial = MakeMaterial("Move Tile", new Color(0.20f, 0.46f, 0.86f));
+        tileDefaultMaterial = MakeMaterial("Tile Default", new Color(0.48f, 0.53f, 0.46f));
+        tileDeployMaterial = MakeMaterial("Deploy Tile", new Color(0.17f, 0.48f, 0.38f));
+        tileMoveMaterial = MakeMaterial("Move Tile", new Color(0.30f, 0.78f, 0.34f));
         tileAttackMaterial = MakeMaterial("Attack Tile", new Color(0.86f, 0.22f, 0.22f));
         tileZocMaterial = MakeMaterial("ZOC Tile", new Color(0.95f, 0.57f, 0.16f));
         tileSelectedMaterial = MakeMaterial("Selected Tile", new Color(1f, 0.86f, 0.24f));
-        tileBlockedMaterial = MakeMaterial("Blocked Tile", new Color(0.22f, 0.22f, 0.24f));
-        playerInfantryMaterial = MakeMaterial("Player Infantry", new Color(0.16f, 0.44f, 0.86f));
-        playerArcherMaterial = MakeMaterial("Player Archer", new Color(0.22f, 0.70f, 0.52f));
-        playerCavalryMaterial = MakeMaterial("Player Cavalry", new Color(0.62f, 0.45f, 0.92f));
+        tileBlockedMaterial = MakeMaterial("Blocked Tile", new Color(0.28f, 0.28f, 0.30f));
+        playerInfantryMaterial = MakeMaterial("Player Infantry", new Color(0.10f, 0.32f, 0.86f));
+        playerArcherMaterial = MakeMaterial("Player Archer", new Color(0.12f, 0.72f, 0.82f));
+        playerCavalryMaterial = MakeMaterial("Player Cavalry", new Color(0.70f, 0.54f, 0.95f));
         enemyInfantryMaterial = MakeMaterial("Enemy Infantry", new Color(0.78f, 0.22f, 0.18f));
         enemyArcherMaterial = MakeMaterial("Enemy Archer", new Color(0.92f, 0.46f, 0.20f));
         enemyCavalryMaterial = MakeMaterial("Enemy Cavalry", new Color(0.86f, 0.24f, 0.54f));
         activeMarkerMaterial = MakeMaterial("Active Marker", new Color(1f, 0.90f, 0.25f, 0.75f));
         selectedMarkerMaterial = MakeMaterial("Selected Marker", new Color(0.20f, 0.82f, 1f, 0.65f));
+        gridLineMaterial = MakeMaterial("Grid Line", new Color(0.16f, 0.18f, 0.17f));
     }
 
     private Material MakeMaterial(string materialName, Color color)
     {
-        Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+        Material fallback = Resources.GetBuiltinResource<Material>("Default-Material.mat");
+        Shader shader = fallback != null ? fallback.shader : null;
+
+        if (shader == null)
+        {
+            shader = Shader.Find("Universal Render Pipeline/Lit");
+        }
+
+        if (shader == null)
+        {
+            shader = Shader.Find("Universal Render Pipeline/Simple Lit");
+        }
+
+        if (shader == null)
+        {
+            shader = Shader.Find("Universal Render Pipeline/Unlit");
+        }
+
         if (shader == null)
         {
             shader = Shader.Find("Standard");
         }
 
-        Material material = new Material(shader);
+        Material material;
+        if (shader != null)
+        {
+            material = new Material(shader);
+        }
+        else
+        {
+            Shader fallbackShader = Shader.Find("Sprites/Default");
+            if (fallback != null)
+            {
+                material = new Material(fallback);
+            }
+            else if (fallbackShader != null)
+            {
+                material = new Material(fallbackShader);
+            }
+            else
+            {
+                Debug.LogError($"Cannot create material '{materialName}' because no compatible runtime shader was found.");
+                return null;
+            }
+        }
+
         material.name = materialName;
-        material.color = color;
+        ApplyMaterialColor(material, color);
         return material;
+    }
+
+    private void ApplyMaterialColor(Material material, Color color)
+    {
+        if (material == null)
+        {
+            return;
+        }
+
+        if (material.HasProperty("_BaseColor"))
+        {
+            material.SetColor("_BaseColor", color);
+        }
+        else if (material.HasProperty("_Color"))
+        {
+            material.SetColor("_Color", color);
+        }
+        else
+        {
+            material.color = color;
+        }
     }
 
     private void BuildUi()
@@ -692,6 +794,48 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
                 }
             }
         }
+
+        CreateGridLines();
+    }
+
+    private void CreateGridLines()
+    {
+        float left = -GridWidth * 0.5f * TileSize;
+        float right = GridWidth * 0.5f * TileSize;
+        float bottom = -GridHeight * 0.5f * TileSize;
+        float top = GridHeight * 0.5f * TileSize;
+
+        for (int x = 0; x <= GridWidth; x++)
+        {
+            float worldX = left + x * TileSize;
+            CreateGridLine($"Grid Vertical {x}", new Vector3(worldX, 0.095f, (bottom + top) * 0.5f), new Vector3(0.025f, 0.025f, GridHeight * TileSize));
+        }
+
+        for (int y = 0; y <= GridHeight; y++)
+        {
+            float worldZ = bottom + y * TileSize;
+            CreateGridLine($"Grid Horizontal {y}", new Vector3((left + right) * 0.5f, 0.10f, worldZ), new Vector3(GridWidth * TileSize, 0.025f, 0.025f));
+        }
+    }
+
+    private void CreateGridLine(string lineName, Vector3 position, Vector3 scale)
+    {
+        GameObject lineObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        lineObject.name = lineName;
+        lineObject.transform.SetParent(mapRoot, false);
+        lineObject.transform.position = position;
+        lineObject.transform.localScale = scale;
+        Renderer renderer = lineObject.GetComponent<Renderer>();
+        if (gridLineMaterial != null)
+        {
+            renderer.sharedMaterial = gridLineMaterial;
+        }
+
+        Collider collider = lineObject.GetComponent<Collider>();
+        if (collider != null)
+        {
+            Destroy(collider);
+        }
     }
 
     private bool IsObstacle(Vector2Int coord)
@@ -902,6 +1046,7 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
 
         if (unit.Team == UnitTeam.Enemy && attackTiles.Contains(unit.Coord))
         {
+            ConfirmPreviewMove();
             ResolveAttack(activeUnit, unit, true);
             if (phase == GamePhase.Battle)
             {
@@ -941,12 +1086,9 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
             return;
         }
 
-        if (tile.Occupant == null && moveCosts.TryGetValue(coord, out int cost) && cost <= activeUnit.RemainingAp)
+        if (!hasConfirmedMove && !isPreviewingMove && tile.Occupant == null && moveCosts.TryGetValue(coord, out int cost) && cost <= activeUnit.RemainingAp)
         {
-            MoveUnitInstant(activeUnit, coord);
-            activeUnit.RemainingAp -= cost;
-            AddLog($"{activeUnit.Name}移动，剩余行动力 {activeUnit.RemainingAp}");
-            RebuildPlayerActionHighlights();
+            PreviewMove(coord, cost);
             UpdateUnitInfo(activeUnit);
             UpdateMarkers();
         }
@@ -961,6 +1103,7 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
 
         phase = GamePhase.Battle;
         selectedUnit = null;
+        ClearPlayerMoveState();
         startBattleButtonObject.SetActive(false);
         waitButton.gameObject.SetActive(true);
         AddLog("战斗开始。");
@@ -974,7 +1117,16 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
             return;
         }
 
-        AddLog($"{activeUnit.Name}待机。");
+        if (isPreviewingMove)
+        {
+            ConfirmPreviewMove();
+            AddLog($"{activeUnit.Name}确认移动并待机。");
+        }
+        else
+        {
+            AddLog($"{activeUnit.Name}待机。");
+        }
+
         EndActiveUnitAction();
     }
 
@@ -1017,6 +1169,11 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
         activeUnit = unit;
         selectedUnit = unit;
         activeUnit.RemainingAp = activeUnit.Archetype.ActionPoints;
+        turnStartCoord = activeUnit.Coord;
+        previewOriginCoord = activeUnit.Coord;
+        previewMoveCost = 0;
+        isPreviewingMove = false;
+        hasConfirmedMove = false;
         phaseText.text = unit.Team == UnitTeam.Player ? $"我方行动：{unit.Name}" : $"敌方行动：{unit.Name}";
         AddLog($"{unit.Name}获得行动。");
         UpdateQueueText();
@@ -1187,6 +1344,7 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
             activeUnit.RemainingAp = 0;
         }
 
+        ClearPlayerMoveState();
         activeUnit = null;
         selectedUnit = null;
         ClearActionHighlights();
@@ -1197,6 +1355,57 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
         {
             AdvanceInitiative();
         }
+    }
+
+    private void PreviewMove(Vector2Int destination, int cost)
+    {
+        previewOriginCoord = turnStartCoord;
+        previewMoveCost = cost;
+        isPreviewingMove = true;
+        activeUnit.RemainingAp = activeUnit.Archetype.ActionPoints - cost;
+        MoveUnitInstant(activeUnit, destination);
+        AddLog($"{activeUnit.Name}预览移动。右键可取消，攻击或待机会确认。");
+        RebuildPlayerActionHighlights();
+    }
+
+    private void ConfirmPreviewMove()
+    {
+        if (!isPreviewingMove || activeUnit == null)
+        {
+            return;
+        }
+
+        hasConfirmedMove = true;
+        isPreviewingMove = false;
+        AddLog($"{activeUnit.Name}确认移动，消耗行动力 {previewMoveCost}。");
+        previewMoveCost = 0;
+        RebuildPlayerActionHighlights();
+    }
+
+    private void CancelPreviewMove()
+    {
+        if (!isPreviewingMove || activeUnit == null)
+        {
+            return;
+        }
+
+        MoveUnitInstant(activeUnit, previewOriginCoord);
+        activeUnit.RemainingAp = activeUnit.Archetype.ActionPoints;
+        isPreviewingMove = false;
+        previewMoveCost = 0;
+        AddLog($"{activeUnit.Name}取消移动。");
+        RebuildPlayerActionHighlights();
+        UpdateUnitInfo(activeUnit);
+        UpdateMarkers();
+    }
+
+    private void ClearPlayerMoveState()
+    {
+        isPreviewingMove = false;
+        hasConfirmedMove = false;
+        previewMoveCost = 0;
+        turnStartCoord = Vector2Int.zero;
+        previewOriginCoord = Vector2Int.zero;
     }
 
     private void ResolveAttack(UnitRuntimeState attacker, UnitRuntimeState defender, bool allowDouble)
@@ -1551,9 +1760,12 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
             return;
         }
 
-        foreach (KeyValuePair<Vector2Int, int> pair in CalculateMoveCosts(activeUnit))
+        if (!isPreviewingMove && !hasConfirmedMove)
         {
-            moveCosts[pair.Key] = pair.Value;
+            foreach (KeyValuePair<Vector2Int, int> pair in CalculateMoveCosts(activeUnit))
+            {
+                moveCosts[pair.Key] = pair.Value;
+            }
         }
 
         foreach (Vector2Int coord in GetAttackTiles(activeUnit.Coord, activeUnit.Archetype.UnitClass))
@@ -1661,6 +1873,23 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
         }
 
         UnitArchetype data = unit.Archetype;
+        string moveState = string.Empty;
+        if (unit == activeUnit && unit.Team == UnitTeam.Player && phase == GamePhase.Battle)
+        {
+            if (isPreviewingMove)
+            {
+                moveState = $"\n移动预览：消耗 {previewMoveCost}，右键取消";
+            }
+            else if (!hasConfirmedMove)
+            {
+                moveState = "\n移动状态：可选择一次移动";
+            }
+            else
+            {
+                moveState = "\n移动状态：本回合移动已确认";
+            }
+        }
+
         unitInfoText.text =
             $"{unit.Name}  [{(unit.Team == UnitTeam.Player ? "我方" : "敌方")}]\n" +
             $"兵种：{data.DisplayName}\n" +
@@ -1668,7 +1897,8 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
             $"攻击：{data.Attack}  防御：{data.Defense}\n" +
             $"士气：{data.Morale}  敏捷：{data.Agility}\n" +
             $"行动力：{unit.RemainingAp}/{data.ActionPoints}\n" +
-            $"行动值：{unit.ActionValue}/{InitiativeThreshold}";
+            $"行动值：{unit.ActionValue}/{InitiativeThreshold}" +
+            moveState;
     }
 
     private void UpdateQueueText()
@@ -1713,6 +1943,15 @@ public sealed class ZhenXianTrialGame : MonoBehaviour
         return Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame;
 #else
         return Input.GetMouseButtonDown(0);
+#endif
+    }
+
+    private bool WasSecondaryPressed()
+    {
+#if ENABLE_INPUT_SYSTEM
+        return Mouse.current != null && Mouse.current.rightButton.wasPressedThisFrame;
+#else
+        return Input.GetMouseButtonDown(1);
 #endif
     }
 
